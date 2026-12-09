@@ -156,6 +156,18 @@ class ReportTests(unittest.TestCase):
         self.assertIn("NEW", md)
         self.assertIn("known (router)", md)
 
+    def test_render_html_escapes_device_text(self):
+        report = {"scanned_at": "2026-01-01T10:00:00", "scanner_ip": "192.168.50.23", "subnet": "192.168.50.0/24",
+                  "gateway": "192.168.50.1", "first_run": False, "devices": [
+                      {"ip": "192.168.50.40", "mac": "B8:27:EB:12:34:56", "vendor": "Raspberry Pi",
+                       "hostname": "<script>x</script>", "open_ports": [23], "new": True,
+                       "findings": [dict(ls.assess(23), banner="<b>login</b>")]}]}
+        page = ls.render_html(report)
+        self.assertNotIn("<script>x", page)  # a hostile hostname or banner can't run code in the dashboard
+        self.assertIn("&lt;b&gt;login&lt;/b&gt;", page)
+        self.assertIn("pill HIGH", page)
+        self.assertIn("pill NEW", page)
+
 
 if __name__ == "__main__":
     unittest.main()

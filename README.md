@@ -6,7 +6,11 @@ A small Python tool that looks at the network your laptop is on and answers thre
 2. **Is anything exposing a risky service?** Telnet, FTP, SMB, RDP, VNC, UPnP and web admin pages, each rated by severity with a plain-English reason.
 3. **Has anything new joined since last time?** Known devices are kept in a local baseline, so unfamiliar devices stand out.
 
-It writes a Markdown report and a JSON export after every scan. Standard library only, no Npcap or admin rights needed.
+After every scan it opens an HTML dashboard in your browser, and also saves a Markdown report and a JSON export. Standard library only, no Npcap or admin rights needed.
+
+![Dashboard with sample data](docs/dashboard.png)
+
+*Dashboard with made-up sample data.*
 
 ## How it works
 
@@ -76,10 +80,12 @@ cd lan-security-scanner
 python lan_scanner.py
 ```
 
+Or just double-click **`Scan.bat`**. A /24 scan takes about 15 seconds, then the dashboard opens in your browser.
+
 - The first run saves every device to `baseline.json`.
 - Later runs flag anything not in the baseline as **NEW**.
 - Once you recognise a new device, run `python lan_scanner.py --accept` to add it.
-- Reports go to `reports/` (change with `--out`). A /24 scan takes about 15 seconds.
+- Reports go to `reports/` (change with `--out`). Add `--no-browser` to skip opening the dashboard.
 
 `baseline.json` and `reports/` are gitignored because they hold real MACs and IPs from your network.
 

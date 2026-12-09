@@ -5,12 +5,14 @@ one short banner read, one SSDP query for UPnP. No exploits, no logins, no brute
 Windows only for discovery (reads `ipconfig` and `arp -a`).
 """
 import argparse
+import html
 import ipaddress
 import json
 import re
 import socket
 import subprocess
 import time
+import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -177,6 +179,66 @@ def render_markdown(report):
     return "\n".join(lines)
 
 
+DASHBOARD_CSS = """
+:root{--bg:#f4f6f8;--card:#fff;--ink:#1c2430;--muted:#5d6b7a;--line:#e3e8ee;
+--HIGH:#c62828;--MEDIUM:#b26a00;--LOW:#1f6feb;--INFO:#6b7785;--ok:#2e7d32}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
+font:15px/1.5 "Segoe UI",system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:28px 20px 48px}
+h1{font-size:24px;margin:0}h2{font-size:17px;margin:32px 0 10px}.sub{color:var(--muted);margin:4px 0 22px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card b{display:block;font-size:30px;line-height:1.1}.card span{color:var(--muted);font-size:13px}
+.card.HIGH b{color:var(--HIGH)}.card.MEDIUM b{color:var(--MEDIUM)}.card.LOW b{color:var(--LOW)}.card.NEW b{color:var(--HIGH)}
+.note{background:#e8f1fd;border:1px solid #c6dbf7;border-radius:10px;padding:10px 14px;margin-top:16px}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:#eef2f6;font-size:13px;color:var(--muted);font-weight:600}tr:last-child td{border-bottom:0}
+.pill{display:inline-block;padding:1px 9px;border-radius:99px;color:#fff;font-size:12px;font-weight:600}
+.pill.HIGH{background:var(--HIGH)}.pill.MEDIUM{background:var(--MEDIUM)}.pill.LOW{background:var(--LOW)}
+.pill.INFO{background:var(--INFO)}.pill.NEW{background:var(--HIGH)}.pill.known{background:var(--ok)}.pill.router{background:#455a64}
+code{font:13px Consolas,monospace;color:var(--muted)}td:nth-child(2) code{white-space:nowrap}.empty{padding:16px;color:var(--ok)}
+footer{color:var(--muted);font-size:13px;margin-top:28px}
+"""
+
+
+def render_html(report):
+    """Self-contained HTML dashboard (no scripts, no external files)."""
+    e = lambda s: html.escape(str(s))
+    devices = report["devices"]
+    findings = all_findings(devices)
+    count = lambda sev: sum(1 for f, _ in findings if f["severity"] == sev)
+    cards = [("", len(devices), "devices found"), ("NEW", sum(d["new"] for d in devices), "new devices"),
+             ("HIGH", count("HIGH"), "high risk"), ("MEDIUM", count("MEDIUM"), "medium risk"), ("LOW", count("LOW"), "low risk")]
+    out = [f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+           f"<title>LAN scan {e(report['subnet'])}</title><style>{DASHBOARD_CSS}</style></head><body><main>",
+           f"<h1>LAN security scan</h1><p class='sub'>{e(report['subnet'])} &middot; scanned {e(report['scanned_at'].replace('T', ' '))}"
+           f" from {e(report['scanner_ip'])}</p><div class='cards'>"]
+    out += [f"<div class='card {c}'><b>{n}</b><span>{label}</span></div>" for c, n, label in cards]
+    out.append("</div>")
+    if report["first_run"]:
+        out.append("<p class='note'>First run: every device was saved as known. Next time, anything new gets flagged.</p>")
+    out.append("<h2>Findings</h2>")
+    if findings:
+        out.append("<table><tr><th>Risk</th><th>Device</th><th>Port</th><th>What answered</th><th>Why it matters</th></tr>")
+        for f, d in findings:
+            port = f"{f['port']} {f['service']}" if f["port"] else "-"
+            out.append(f"<tr><td><span class='pill {f['severity']}'>{f['severity']}</span></td>"
+                       f"<td>{e(d['ip'])}<br><code>{e(d['hostname'] or d['vendor'])}</code></td><td>{e(port)}</td>"
+                       f"<td><code>{e(f.get('banner') or f['service'])}</code></td><td>{e(f['why'])}</td></tr>")
+        out.append("</table>")
+    else:
+        out.append("<table><tr><td class='empty'>Nothing risky found.</td></tr></table>")
+    out.append("<h2>Devices</h2><table><tr><th>IP</th><th>MAC</th><th>Maker</th><th>Hostname</th><th>Open ports</th><th>Status</th></tr>")
+    for d in sorted(devices, key=lambda d: ipaddress.IPv4Address(d["ip"])):
+        status = "<span class='pill NEW'>NEW</span>" if d["new"] else "<span class='pill known'>known</span>"
+        if d["ip"] == report["gateway"]:
+            status += " <span class='pill router'>router</span>"
+        out.append(f"<tr><td>{e(d['ip'])}</td><td><code>{e(d['mac'])}</code></td><td>{e(d['vendor'])}</td>"
+                   f"<td>{e(d['hostname'] or '-')}</td><td>{e(', '.join(map(str, d['open_ports'])) or 'none')}</td><td>{status}</td></tr>")
+    out.append("</table><footer>Only scan networks you own or have permission to scan.</footer></main></body></html>")
+    return "\n".join(out)
+
+
 # ---------- I/O (talks to the network and the OS) ----------
 
 def run(cmd):
@@ -279,6 +341,7 @@ def main(argv=None):
     ap.add_argument("--out", default=str(HERE / "reports"), help="folder for the report files")
     ap.add_argument("--baseline", default=str(HERE / "baseline.json"), help="known-devices file")
     ap.add_argument("--accept", action="store_true", help="add NEW devices from this scan to the baseline")
+    ap.add_argument("--no-browser", action="store_true", help="don't open the dashboard when done")
     args = ap.parse_args(argv)
 
     local_ip, net, gateway = detect_network()
@@ -302,8 +365,12 @@ def main(argv=None):
     (out / f"scan-{stamp}.json").write_text(json.dumps(report, indent=2))
     md_path = out / f"scan-{stamp}.md"
     md_path.write_text(render_markdown(report), encoding="utf-8")
+    html_path = out / f"scan-{stamp}.html"
+    html_path.write_text(render_html(report), encoding="utf-8")
     print(render_markdown(report))
-    print(f"Report: {md_path}")
+    print(f"Dashboard: {html_path}")
+    if not args.no_browser:
+        webbrowser.open(html_path.as_uri())
 
 
 if __name__ == "__main__":

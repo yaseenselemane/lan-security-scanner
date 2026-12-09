@@ -1,0 +1,4 @@
+# Real scan data from your own network: never commit
+baseline.json
+reports/
+__pycache__/

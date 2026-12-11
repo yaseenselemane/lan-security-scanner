@@ -1,5 +1,7 @@
 # lan-security-scanner
 
+[![tests](https://github.com/yaseenselemane/lan-security-scanner/actions/workflows/tests.yml/badge.svg)](https://github.com/yaseenselemane/lan-security-scanner/actions/workflows/tests.yml)
+
 A small Python tool that looks at the network your laptop is on and answers three questions:
 
 1. **What is on my network?** Every live device with its IP, MAC address, maker and hostname.
